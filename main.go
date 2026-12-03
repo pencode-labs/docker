@@ -29,7 +29,7 @@ type manager struct {
 	listError        string
 	logError         string
 	operationError   string
-	collapsed        map[string]bool
+	expanded         map[string]bool
 	busyAction       string
 	containers       []container
 	listContext      peb.ActionContext
@@ -215,13 +215,13 @@ func (m *manager) event(e peb.UIEvent) error {
 					continue
 				}
 				if action == "toggle" {
-					if m.collapsed == nil {
-						m.collapsed = make(map[string]bool)
-					}
-					if m.collapsed[prefix] {
-						delete(m.collapsed, prefix)
+					if m.expanded[prefix] {
+						delete(m.expanded, prefix)
 					} else {
-						m.collapsed[prefix] = true
+						if m.expanded == nil {
+							m.expanded = make(map[string]bool)
+						}
+						m.expanded[prefix] = true
 					}
 					return m.showList()
 				}

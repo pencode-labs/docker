@@ -343,13 +343,15 @@ func TestCollapsedGroupOperations(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			press("toggle:group:" + prefix)
+			if err := app.showList(); err != nil {
+				t.Fatal(err)
+			}
 			collapsed := func() bool {
 				h := publisher.latest("containers").View.HTML
 				return strings.Contains(h, `aria-expanded="false"`) && !strings.Contains(h, `data-ref="logs:`+containers[0].ID+`"`) && strings.Contains(h, `data-ref="logs:`+containers[3].ID+`"`)
 			}
 			if !collapsed() {
-				t.Fatal("collapse must hide only the group's members")
+				t.Fatal("groups must start collapsed and leave ungrouped containers visible")
 			}
 			view := publisher.latest("containers").View
 			for _, target := range []string{"group:" + prefix, containers[3].ID} {
@@ -374,6 +376,10 @@ func TestCollapsedGroupOperations(t *testing.T) {
 			press("toggle:group:" + prefix)
 			if !strings.Contains(publisher.latest("containers").View.HTML, `data-ref="logs:`+containers[1].ID+`"`) {
 				t.Fatal("expanded group must restore individual controls")
+			}
+			press("toggle:group:" + prefix)
+			if !collapsed() {
+				t.Fatal("a second click must collapse the group")
 			}
 		})
 	}

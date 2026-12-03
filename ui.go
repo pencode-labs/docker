@@ -100,21 +100,22 @@ func (m *manager) showList() error {
 		if prefix != "" {
 			target := "group:" + prefix
 			ref := "toggle:" + target
-			icon := "chevron-down"
-			if m.collapsed[prefix] {
-				icon = "chevron-right"
+			expanded := m.expanded[prefix]
+			icon := "chevron-right"
+			if expanded {
+				icon = "chevron-down"
 			}
 			label := prefix[:len(prefix)-1]
 			b.Open("div", "class", "docker-row docker-group", "role", "row")
 			b.Open("div", "role", "cell", "class", "docker-group-cell")
-			b.Open("button", "class", "docker-group-toggle", "data-ref", ref, "aria-expanded", strconv.FormatBool(!m.collapsed[prefix]), "type", "button")
+			b.Open("button", "class", "docker-group-toggle", "data-ref", ref, "aria-expanded", strconv.FormatBool(expanded), "type", "button")
 			b.Element("img", "data-ref", ref+"-icon", "data-pencode-icon", icon, "alt", "")
 			b.Text(label + " · " + strconv.Itoa(len(members)) + " 个容器")
 			b.End()
 			b.End()
 			events = append(events, peb.EditorBinding{Ref: ref, Kind: "click"})
 			m.writeActions(b, &events, target, "整组 "+prefix[:len(prefix)-1], members)
-			if m.collapsed[prefix] {
+			if !expanded {
 				continue
 			}
 		}
