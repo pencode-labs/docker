@@ -20,7 +20,7 @@
 .docker-containers { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding-right: 12px; box-sizing: border-box; }
 .docker-container:hover { background: var(--vscode-list-hoverBackground); }
 .docker-manager .docker-name { display: block; width: 100%; padding: 4px 0; text-align: left; color: var(--vscode-editor-foreground); background: transparent; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.docker-manager .docker-name:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.docker-manager .docker-name:hover { color: var(--vscode-textLink-activeForeground); background: transparent; text-decoration: underline; }
 .docker-status { color: var(--vscode-descriptionForeground); font-size: 12px; }
 .docker-ports { font-size: 12px; }
 .docker-state { color: var(--vscode-descriptionForeground); }
