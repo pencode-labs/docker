@@ -62,32 +62,32 @@ func fakeDocker(t *testing.T) {
 
 func TestRunDocker(t *testing.T) {
 	fakeDocker(t)
-	output, err := runDocker(t.Context(), "ps", "--all")
+	output, err := runCommand(t.Context(), "docker", "ps", "--all")
 	if err != nil || strings.TrimSpace(output) != testList {
 		t.Fatalf("list: %q, %v", output, err)
 	}
-	output, err = runDocker(t.Context(), "logs", "--tail", "300", "--", testID)
+	output, err = runCommand(t.Context(), "docker", "logs", "--tail", "300", "--", testID)
 	if err != nil || !strings.Contains(output, "application stdout") || !strings.Contains(output, "application stderr") {
 		t.Fatalf("both log streams: %q, %v", output, err)
 	}
-	if _, err := runDocker(t.Context(), "fail"); err == nil || !strings.Contains(err.Error(), "permission denied") {
+	if _, err := runCommand(t.Context(), "docker", "fail"); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("stderr diagnostic: %v", err)
 	}
-	if _, err := runDocker(t.Context(), "large"); err == nil || !strings.Contains(err.Error(), "256 KiB") {
+	if _, err := runCommand(t.Context(), "docker", "large"); err == nil || !strings.Contains(err.Error(), "256 KiB") {
 		t.Fatalf("truncated list must fail: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	timer := time.AfterFunc(100*time.Millisecond, cancel)
 	defer timer.Stop()
 	defer cancel()
-	if _, err := runDocker(ctx, "wait"); err == nil || !strings.Contains(err.Error(), "取消") {
+	if _, err := runCommand(ctx, "docker", "wait"); err == nil || !strings.Contains(err.Error(), "取消") {
 		t.Fatalf("cancellation: %v", err)
 	}
 }
 
 func TestDockerMissing(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if _, err := runDocker(t.Context(), "ps"); err == nil || !strings.Contains(err.Error(), "未找到 docker") {
+	if _, err := runCommand(t.Context(), "docker", "ps"); err == nil || !strings.Contains(err.Error(), "未找到 docker") {
 		t.Fatalf("missing executable: %v", err)
 	}
 }

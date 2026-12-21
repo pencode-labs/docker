@@ -64,7 +64,8 @@ func (m *manager) showList() error {
 	b.TextElement("strong", "容器")
 	b.TextElement("span", " · 当前 Docker context", "class", "docker-muted")
 	b.End()
-	iconButton(b, "refresh", "refresh-cw", "刷新容器列表", m.listLoading)
+	starting := m.busyAction == startDocker
+	iconButton(b, "refresh", "refresh-cw", "刷新容器列表", m.listLoading || starting)
 	b.End()
 	b.Open("div", "class", "docker-notice", "data-ref", "notice", "data-pencode-region", "")
 	for _, message := range []string{m.operationError, m.listError} {
@@ -72,7 +73,7 @@ func (m *manager) showList() error {
 			b.TextElement("p", message, "class", "docker-error", "role", "alert")
 		}
 	}
-	if m.busyAction != "" {
+	if m.busyAction != "" && !starting {
 		b.TextElement("p", "正在"+actionLabels[m.busyAction]+"容器…", "class", "docker-muted", "role", "status")
 	}
 	b.End()
@@ -85,9 +86,26 @@ func (m *manager) showList() error {
 	b.TextElement("span", "操作", "role", "columnheader")
 	b.End()
 	b.Open("div", "class", "docker-containers", "role", "rowgroup", "data-ref", "container-list", "data-pencode-scroll", "preserve", "data-pencode-region", "")
-	events := make([]peb.EditorBinding, 1, 1+len(m.containers)*4)
+	events := make([]peb.EditorBinding, 1, max(2, 1+len(m.containers)*4))
 	events[0] = peb.EditorBinding{Ref: "refresh", Kind: "click"}
-	if len(m.containers) == 0 {
+	if m.stopped != noService && !m.listLoading {
+		b.Open("div", "class", "docker-empty")
+		if starting {
+			b.TextElement("p", "正在启动 Docker…", "role", "status")
+		} else {
+			label := "Docker Engine 未启动。"
+			if m.stopped == desktop {
+				label = "Docker Desktop 未启动。"
+			}
+			b.TextElement("p", label)
+			button := b.TextElement("button", "启动 Docker", "class", "docker-start", "data-ref", startDocker, "type", "button")
+			if m.busyAction != "" {
+				button.SetAttr("disabled", "")
+			}
+			events = append(events, peb.EditorBinding{Ref: startDocker, Kind: "click"})
+		}
+		b.End()
+	} else if len(m.containers) == 0 {
 		message := "当前没有容器。"
 		if m.listLoading {
 			message = "正在读取容器列表…"

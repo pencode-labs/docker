@@ -64,7 +64,7 @@ func click(id, ref string) peb.UIEvent {
 func TestContainerLifecycleAndLogs(t *testing.T) {
 	publisher := &recordingPublisher{}
 	calls := make(chan []string, 16)
-	app := manager{ctx: t.Context(), publisher: publisher, run: func(_ context.Context, args ...string) (string, error) {
+	app := manager{ctx: t.Context(), publisher: publisher, run: func(_ context.Context, _ string, args ...string) (string, error) {
 		calls <- args
 		switch args[0] {
 		case "ps":
@@ -143,7 +143,7 @@ func TestContainerLifecycleAndLogs(t *testing.T) {
 func TestClosingCancelsPendingList(t *testing.T) {
 	publisher := &recordingPublisher{}
 	started, finished := make(chan struct{}), make(chan struct{})
-	app := manager{ctx: t.Context(), publisher: publisher, run: func(ctx context.Context, _ ...string) (string, error) {
+	app := manager{ctx: t.Context(), publisher: publisher, run: func(ctx context.Context, _ string, _ ...string) (string, error) {
 		close(started)
 		<-ctx.Done()
 		close(finished)
@@ -176,7 +176,7 @@ func TestSlowOperationRemainsResponsive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := manager{ctx: ctx, publisher: publisher, listOpen: true, containers: containers, run: func(ctx context.Context, args ...string) (string, error) {
+	app := manager{ctx: ctx, publisher: publisher, listOpen: true, containers: containers, run: func(ctx context.Context, _ string, args ...string) (string, error) {
 		if args[0] != "stop" {
 			t.Errorf("unexpected operation: %q", args)
 			return "", nil
@@ -213,7 +213,7 @@ func TestLogSwitchDiscardsOldResponse(t *testing.T) {
 	other.ID, other.Names = strings.Repeat("f", 64), "second"
 	containers = append(containers, other)
 	started := make(chan struct{})
-	app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: containers, run: func(ctx context.Context, args ...string) (string, error) {
+	app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: containers, run: func(ctx context.Context, _ string, args ...string) (string, error) {
 		if args[len(args)-1] == testID {
 			close(started)
 			<-ctx.Done()
@@ -245,7 +245,7 @@ func TestLogSwitchDiscardsOldResponse(t *testing.T) {
 func TestPausedLogPanelRefreshesContainerChoices(t *testing.T) {
 	publisher := &recordingPublisher{}
 	const newID = "abcdef012345"
-	app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: []container{{ID: testID, Names: "web"}}, run: func(_ context.Context, args ...string) (string, error) {
+	app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: []container{{ID: testID, Names: "web"}}, run: func(_ context.Context, _ string, args ...string) (string, error) {
 		if args[0] == "ps" {
 			return strings.NewReplacer(testID, newID, `"web"`, `"worker"`).Replace(testList), nil
 		}
@@ -281,7 +281,7 @@ func TestFailedOperationAndUntrustedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: containers, run: func(_ context.Context, args ...string) (string, error) {
+	app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: containers, run: func(_ context.Context, _ string, args ...string) (string, error) {
 		if args[0] == "ps" {
 			return testList, nil
 		}
@@ -330,7 +330,7 @@ func TestCollapsedGroupOperations(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: containers, run: func(_ context.Context, args ...string) (string, error) {
+			app := manager{ctx: t.Context(), publisher: publisher, listOpen: true, containers: containers, run: func(_ context.Context, _ string, args ...string) (string, error) {
 				calls <- args
 				if args[0] == "ps" {
 					return snapshot.String(), nil

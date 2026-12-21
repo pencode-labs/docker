@@ -120,14 +120,17 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 
 func (b *tailBuffer) text() string { return strings.ToValidUTF8(string(b.data), "�") }
 
-func runDocker(ctx context.Context, args ...string) (string, error) {
+func runCommand(ctx context.Context, name string, args ...string) (string, error) {
 	timeout := 15 * time.Second
 	if len(args) > 0 && (args[0] == "start" || args[0] == "stop" || args[0] == "restart") {
 		timeout = 40 * time.Second
 	}
+	if len(args) > 1 && (args[0] == "desktop" || name == "systemctl") && slices.Contains(args, "start") {
+		timeout = 2 * time.Minute
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = time.Second
 	var output, diagnostic tailBuffer
 	cmd.Stdout, cmd.Stderr = &output, &diagnostic
@@ -140,7 +143,7 @@ func runDocker(ctx context.Context, args ...string) (string, error) {
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("Docker 命令超时或已取消：%w", ctx.Err())
 		}
-		if errors.Is(err, exec.ErrNotFound) {
+		if name == "docker" && errors.Is(err, exec.ErrNotFound) {
 			return "", fmt.Errorf("未找到 docker 命令，请在工作区服务器安装 Docker CLI")
 		}
 		detail := diagnostic.text()
