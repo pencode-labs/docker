@@ -15,12 +15,13 @@ import (
 )
 
 const maxOutput = 256 << 10
+const logTruncated = "[日志过长，仅显示最近 256 KiB]\n"
 
 type container struct {
 	ID, Names, Image, State, Status, Ports string
 }
 
-func (c container) allows(action string) bool {
+func (c *container) allows(action string) bool {
 	switch action {
 	case "start":
 		return c.State == "created" || c.State == "exited"
@@ -32,16 +33,60 @@ func (c container) allows(action string) bool {
 	return false
 }
 
+var containerActions = [...]struct{ id, icon string }{
+	{"start", "debug-start"}, {"stop", "debug-stop"}, {"restart", "refresh-cw"},
+}
+
+type containerGroup struct {
+	members                            []container
+	eligible                           [len(containerActions)]int
+	running, stopped, exited, warnings int
+}
+
+func (g *containerGroup) count(c *container) {
+	for i, action := range containerActions {
+		if c.allows(action.id) {
+			g.eligible[i]++
+		}
+	}
+	switch c.State {
+	case "running":
+		g.running++
+	case "exited":
+		g.exited++
+		fallthrough
+	case "created":
+		g.stopped++
+	}
+	if _, tone := c.statusLabel(); tone == "warn" || tone == "error" {
+		g.warnings++
+	}
+}
+
+func (g containerGroup) arguments(action string) []string {
+	args := make([]string, 2, 2+len(g.members))
+	args[0], args[1] = action, "--"
+	for i := range g.members {
+		if c := &g.members[i]; c.allows(action) {
+			args = append(args, c.ID)
+		}
+	}
+	return args
+}
+
 // Names are sorted by decodeContainers. Only group complete name components,
 // so similarly spelled services such as api and apiserver stay separate.
-func containerGroups(sorted []container) iter.Seq2[string, []container] {
-	return func(yield func(string, []container) bool) {
+func containerGroups(sorted []container) iter.Seq2[string, containerGroup] {
+	return func(yield func(string, containerGroup) bool) {
 		for containers := sorted; len(containers) > 0; {
 			first := containers[0].Names
+			var g containerGroup
+			g.count(&containers[0])
 			end := 1
 			prefix := ""
 			if sep := strings.IndexAny(first, "-_."); sep > 0 {
 				for end < len(containers) && strings.HasPrefix(containers[end].Names, first[:sep+1]) {
+					g.count(&containers[end])
 					end++
 				}
 				if end > 1 {
@@ -53,7 +98,8 @@ func containerGroups(sorted []container) iter.Seq2[string, []container] {
 					prefix = first[:strings.LastIndexAny(first[:common], "-_.")+1]
 				}
 			}
-			if !yield(prefix, containers[:end]) {
+			g.members = containers[:end]
+			if !yield(prefix, g) {
 				return
 			}
 			containers = containers[end:]
@@ -159,7 +205,7 @@ func runCommand(ctx context.Context, name string, args ...string) (string, error
 		if !logs {
 			return "", fmt.Errorf("Docker 容器列表超过 256 KiB，请减少当前 Docker context 中的容器数量")
 		}
-		return "[日志过长，仅显示最近 256 KiB]\n" + output.text(), nil
+		return logTruncated + output.text(), nil
 	}
 	return output.text(), nil
 }

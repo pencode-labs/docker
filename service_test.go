@@ -82,6 +82,8 @@ func TestStartDocker(t *testing.T) {
 						return testList, nil
 					}
 					return "", &exec.ExitError{}
+				case "docker context show":
+					return "default", nil
 				case "docker context inspect --format {{.Endpoints.docker.Host}}":
 					return tc.host, nil
 				case "docker desktop status --format json":

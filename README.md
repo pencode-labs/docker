@@ -4,8 +4,12 @@ A Docker container manager using Pencode's native extension UI and current theme
 
 - Click the container icon in the top-right title bar to list all containers in the current Docker context, including stopped containers.
 - If the current endpoint is local and Docker is stopped, click **启动 Docker** to start Docker Desktop (requires `docker desktop`) or a Linux systemd-managed Docker Engine, including rootless installations. The action runs as the workspace server user and refreshes the list when it finishes.
-- Names sharing a prefix such as `xiuxing-dev-` appear in a collapsible group. Start, stop or restart one container or the eligible members of the group. Actions run in the background and refresh the list when complete.
-- Click a container to open its logs in the bottom panel. Use the container selector in the panel header to switch logs, including while automatic refresh is paused. The panel shows timestamped stdout and stderr using the configured code font and interprets ANSI colors and cursor controls.
+- Names sharing a prefix such as `xiuxing-dev-` appear in a collapsible group with a running count. Hover over a shortened name to see the full container name. The popup title shows the Docker context detected on open or manual refresh.
+- Click a port mapping such as `8800 → 80` to inspect all published addresses and protocols. The summary combines matching IPv4 and IPv6 wildcard bindings.
+- Start, stop or restart an individual container, or choose **整组操作** for a group. Group stop and restart require confirmation. Restart includes eligible stopped containers. Actions run in the background and refresh the list when complete.
+- Click a container name or the log icon to open its logs in the bottom panel. Use the container selector to switch logs, including while automatic refresh is paused.
+- The default overview groups stdout and stderr by date, shows millisecond timestamps, and summarizes Apache messages and HTTP access logs. Use the footer to switch between UTC and UTC+8 or disable **合并重复**. Only consecutive identical messages on the same displayed date are grouped.
+- Click a row to inspect and copy the original lines with full timestamps. The search button filters both summaries and original text, including hidden request metadata. Toggle line wrapping for long summaries, or choose **终端原文** to see the entire snapshot with native ANSI colors, cursor controls and terminal find.
 - Lists and visible logs refresh every three seconds. Logs show the latest 300 lines, bounded to 256 KiB. Auto-scroll follows new output until you scroll up; pause automatic refresh to inspect or copy logs.
 - Clear the currently displayed logs from the panel without affecting the container.
 - Hidden or closed surfaces stop polling; closing a surface cancels its pending read. An already requested start/stop/restart continues until it completes or the extension shuts down.

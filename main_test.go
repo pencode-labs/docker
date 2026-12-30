@@ -69,6 +69,8 @@ func TestContainerLifecycleAndLogs(t *testing.T) {
 		switch args[0] {
 		case "ps":
 			return testList, nil
+		case "context":
+			return "dev-host\n", nil
 		case "logs":
 			return "2026-11-06T00:00:00Z <script>alert('log')</script>\n", nil
 		}
@@ -87,6 +89,9 @@ func TestContainerLifecycleAndLogs(t *testing.T) {
 	}
 	if args := <-calls; !slices.Equal(args, []string{"ps", "--all", "--no-trunc", "--format", "{{json .}}"}) {
 		t.Fatalf("list args: %q", args)
+	}
+	if args := <-calls; !slices.Equal(args, []string{"context", "show"}) || ui.Title != "Docker 容器 · dev-host" {
+		t.Fatalf("context title: %q, %q", args, ui.Title)
 	}
 	if err := app.event(click("containers", "stop:"+testID)); err != nil {
 		t.Fatal(err)
@@ -110,7 +115,7 @@ func TestContainerLifecycleAndLogs(t *testing.T) {
 		return ui.View != nil && strings.Contains(ui.View.HTML, "&lt;script&gt;")
 	})
 	ui = publisher.latest("logs")
-	if ui.Kind != peb.Panel || strings.Contains(ui.View.HTML, "<script>") || !strings.Contains(ui.View.HTML, `data-pencode-terminal-output="`) || !publisher.latest("containers").Close {
+	if ui.Kind != peb.Panel || strings.Contains(ui.View.HTML, "<script>") || !strings.Contains(ui.View.HTML, `data-pencode-scroll="end"`) || !publisher.latest("containers").Close {
 		t.Fatalf("escaped logs in following panel: %+v", ui)
 	}
 	if strings.Contains(ui.View.HTML, `data-ref="back"`) || !strings.Contains(ui.View.HTML, `data-pencode-icon="clear-all"`) ||
@@ -120,6 +125,12 @@ func TestContainerLifecycleAndLogs(t *testing.T) {
 	}
 	if args := <-calls; !slices.Equal(args, []string{"logs", "--tail", "300", "--timestamps", "--", testID}) {
 		t.Fatalf("log args: %q", args)
+	}
+	if err := app.event(click("logs", "log-raw")); err != nil {
+		t.Fatal(err)
+	}
+	if h := publisher.latest("logs").View.HTML; !strings.Contains(h, `data-pencode-terminal-output="`+testID+`"`) || !strings.Contains(h, "2026-11-06T00:00:00Z &lt;script&gt;") {
+		t.Fatal("original terminal transcript unavailable")
 	}
 	if err := app.event(click("logs", "pause")); err != nil {
 		t.Fatal(err)
@@ -237,7 +248,7 @@ func TestLogSwitchDiscardsOldResponse(t *testing.T) {
 	})
 	ui := publisher.latest("logs")
 	if strings.Contains(ui.View.HTML, "stale log") || !strings.Contains(ui.View.HTML, `<option selected="" value="`+other.ID+`">second</option>`) ||
-		!strings.Contains(ui.View.HTML, `data-pencode-terminal-output="`+other.ID+`"`) || !publisher.latest("containers").Close {
+		!strings.Contains(ui.View.HTML, `data-pencode-scroll-key="`+other.ID+`"`) || !publisher.latest("containers").Close {
 		t.Fatal("switching in the panel must select the new stream and keep the popup closed")
 	}
 }
@@ -258,7 +269,7 @@ func TestPausedLogPanelRefreshesContainerChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.mu.Lock()
-	app.loadList()
+	app.loadList(false)
 	app.mu.Unlock()
 	waitFor(t, func() bool {
 		return strings.Contains(publisher.latest("logs").View.HTML, `<option value="`+newID+`">worker</option>`)
@@ -354,15 +365,34 @@ func TestCollapsedGroupOperations(t *testing.T) {
 				t.Fatal("groups must start collapsed and leave ungrouped containers visible")
 			}
 			view := publisher.latest("containers").View
-			for _, target := range []string{"group:" + prefix, containers[3].ID} {
-				ref := tc.action + ":" + target
-				if !strings.Contains(view.HTML, `<img alt="" data-pencode-icon="`+tc.icon+`" data-ref="`+ref+`-icon"></button>`) ||
-					!slices.Contains(view.Events, peb.EditorBinding{Ref: ref, Kind: "click"}) {
-					t.Fatalf("%s is missing its icon or click binding", ref)
-				}
+			groupRef := tc.action + ":group:" + prefix
+			has := func(ref string) bool {
+				return slices.Contains(publisher.latest("containers").View.Events, peb.EditorBinding{Ref: ref, Kind: "click"})
+			}
+			ref := tc.action + ":" + containers[3].ID
+			if has(groupRef) || !has("menu:group:"+prefix) || !strings.Contains(view.HTML, "2 / 3 运行中") ||
+				has(ref) != (tc.action != "start") || has(ref) && !strings.Contains(view.HTML, `<img alt="" data-pencode-icon="`+tc.icon+`" data-ref="`+ref+`-icon"></button>`) {
+				t.Fatalf("unexpected collapsed group controls: %s", view.HTML)
 			}
 			press(tc.action + ":group:xiuxing-")
-			press(tc.action + ":group:" + prefix)
+			press(groupRef)
+			press("menu:group:" + prefix)
+			if !has(groupRef) {
+				t.Fatal("group action was not exposed by the menu")
+			}
+			press(groupRef)
+			if tc.action != "start" {
+				if !has("confirm:group:"+prefix) || len(calls) != 0 {
+					t.Fatal("stop/restart must wait for confirmation")
+				}
+				press("cancel:group:" + prefix)
+				if has(groupRef) || has("confirm:group:"+prefix) {
+					t.Fatal("cancel did not dismiss group actions")
+				}
+				press("menu:group:" + prefix)
+				press(groupRef)
+				press("confirm:group:" + prefix)
+			}
 			if args := <-calls; !slices.Equal(args, append([]string{tc.action, "--"}, tc.ids...)) {
 				t.Fatalf("unexpected group operation %q", args)
 			}

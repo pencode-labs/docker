@@ -27,15 +27,19 @@ type manager struct {
 	logCancel        context.CancelFunc
 	selected         container
 	logOptions       string
-	logs             string
 	listError        string
 	logError         string
 	operationError   string
 	expanded         map[string]bool
+	contextName      string
+	portsID          string
+	menu             string
+	confirm          []string
 	busyAction       string
 	containers       []container
 	listContext      peb.ActionContext
 	logContext       peb.ActionContext
+	logs             logView
 	listGeneration   uint64
 	logGeneration    uint64
 	mu               sync.Mutex
@@ -63,7 +67,7 @@ func main() {
 		UIEvent: app.event,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "[ERROR]", err)
 		os.Exit(1)
 	}
 }
@@ -77,7 +81,7 @@ func (m *manager) poll() {
 			return
 		case <-ticker.C:
 			m.mu.Lock()
-			m.loadList()
+			m.loadList(false)
 			m.loadLogs(false)
 			m.mu.Unlock()
 		}
@@ -88,15 +92,19 @@ func (m *manager) open(c peb.ActionContext) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.listOpen, m.listContext = true, c
-	m.loadList()
+	m.menu, m.portsID, m.confirm = "", "", nil
+	m.loadList(true)
 	return m.showList()
 }
 
 // All state and publication below is protected by mu. Docker I/O always runs
 // outside the lock, so handlers acknowledge within the host's five-second limit.
-func (m *manager) loadList() {
-	if (!m.listOpen && !m.logsVisible) || m.listLoading || m.busyAction == startDocker {
+func (m *manager) loadList(manual bool) {
+	if (!m.listOpen && !m.logsVisible) || m.busyAction == startDocker || m.listLoading && !manual {
 		return
+	}
+	if m.listLoading {
+		m.stopList()
 	}
 	m.listLoading = true
 	ctx, cancel := context.WithCancel(m.ctx)
@@ -108,6 +116,13 @@ func (m *manager) loadList() {
 		output, err := m.run(ctx, "docker", "ps", "--all", "--no-trunc", "--format", "{{json .}}")
 		var containers []container
 		var stopped dockerService
+		var contextName string
+		// Resolve the CLI context on open and manual refresh, off the polling path.
+		if manual && err == nil && ctx.Err() == nil {
+			if name, e := m.run(ctx, "docker", "context", "show"); e == nil {
+				contextName = strings.TrimSpace(name)
+			}
+		}
 		if err == nil {
 			containers, err = decodeContainers(output)
 		} else if _, exited := errors.AsType[*exec.ExitError](err); exited && checkService {
@@ -122,6 +137,9 @@ func (m *manager) loadList() {
 			return
 		}
 		m.listLoading = false
+		if manual {
+			m.contextName = contextName
+		}
 		message := errorText(err)
 		changed := err == nil && !slices.Equal(containers, m.containers)
 		refreshList := m.listOpen && (m.listLoadingShown || message != m.listError || stopped != m.stopped || changed)
@@ -151,7 +169,7 @@ func (m *manager) loadLogs(manual bool) {
 	generation, id := m.logGeneration, m.selected.ID
 	go func() {
 		defer cancel()
-		output, err := m.run(ctx, "docker", "logs", "--tail", "300", "--timestamps", "--", id)
+		output, err := m.run(ctx, "docker", "logs", "--tail", logTail, "--timestamps", "--", id)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if generation != m.logGeneration || !m.logsOpen || !m.logsVisible {
@@ -159,10 +177,11 @@ func (m *manager) loadLogs(manual bool) {
 		}
 		m.logLoading = false
 		message := errorText(err)
-		changed := manual || m.logLoadingShown || message != m.logError || output != m.logs
+		changed := manual || m.logLoadingShown || message != m.logError
 		m.logError = message
-		if err == nil {
-			m.logs = output
+		if err == nil && output != m.logs.text {
+			m.logs.update(output)
+			changed = true
 		}
 		if changed {
 			m.publish(m.showLogs())
@@ -195,7 +214,9 @@ func (m *manager) stopLogs() {
 func (m *manager) selectLogs(c container) error {
 	m.stopLogs()
 	m.selected = c
-	m.logs, m.logError = "", ""
+	m.logs.update("")
+	m.logs.query, m.logs.filter = "", nil
+	m.logError = ""
 	m.updateLogOptions()
 	m.loadLogs(true)
 	return m.showLogs()
@@ -216,7 +237,7 @@ func (m *manager) event(e peb.UIEvent) error {
 		}
 		switch e.Event.Ref {
 		case "refresh":
-			m.loadList()
+			m.loadList(true)
 			return m.showList()
 		case startDocker:
 			if m.stopped == noService || m.busyAction != "" || m.listLoadingShown {
@@ -238,44 +259,22 @@ func (m *manager) event(e peb.UIEvent) error {
 			return nil
 		}
 		if group, ok := strings.CutPrefix(id, "group:"); ok {
-			for prefix, members := range containerGroups(m.containers) {
-				if prefix == "" || prefix != group {
-					continue
-				}
-				if action == "toggle" {
-					if m.expanded[prefix] {
-						delete(m.expanded, prefix)
-					} else {
-						if m.expanded == nil {
-							m.expanded = make(map[string]bool)
-						}
-						m.expanded[prefix] = true
-					}
-					return m.showList()
-				}
-				if m.busyAction != "" {
-					return nil
-				}
-				args := make([]string, 2, 2+len(members))
-				args[0], args[1] = action, "--"
-				for _, c := range members {
-					if c.allows(action) {
-						args = append(args, c.ID)
-					}
-				}
-				if len(args) > 2 {
-					m.operate(action, "docker", args...)
-					return m.showList()
-				}
-				break
-			}
-			return nil
+			return m.groupEvent(action, group)
 		}
 		for _, c := range m.containers {
 			if c.ID != id {
 				continue
 			}
-			if action == "logs" {
+			if action == "ports" && strings.Contains(c.Ports, "->") {
+				m.menu, m.confirm = "", nil
+				if m.portsID == id {
+					m.portsID = ""
+				} else {
+					m.portsID = id
+				}
+				return m.showList()
+			}
+			if action == "logs" || action == "log-icon" {
 				m.logContext = e.Context
 				m.logsOpen, m.logsVisible, m.paused = true, true, false
 				if err := m.selectLogs(c); err != nil {
@@ -297,6 +296,7 @@ func (m *manager) event(e peb.UIEvent) error {
 		switch e.Event.Kind {
 		case "close":
 			m.logsOpen, m.logsVisible = false, false
+			m.logs = logView{}
 			m.stopLogs()
 			m.stopUnusedList()
 		case "visibilitychange":
@@ -305,25 +305,46 @@ func (m *manager) event(e peb.UIEvent) error {
 				m.stopLogs()
 				m.stopUnusedList()
 			} else {
-				m.loadList()
+				m.loadList(false)
 				if !m.paused {
 					m.loadLogs(true)
 				}
 				return m.showLogs()
 			}
+		case "input":
+			if e.Event.Ref == "log-query" && m.logs.search && !m.logs.raw && e.Event.Value != m.logs.query {
+				m.logs.searchFor(e.Event.Value)
+				return m.showLogs()
+			}
 		case "change":
-			if e.Event.Ref == "log-container" && m.logsVisible && e.Event.Value != m.selected.ID {
-				for _, c := range m.containers {
-					if c.ID == e.Event.Value {
-						return m.selectLogs(c)
+			switch e.Event.Ref {
+			case "log-fold":
+				m.logs.unfold = !e.Event.Checked
+			case "log-zone":
+				if e.Event.Value != "UTC" && e.Event.Value != "UTC+8" {
+					return nil
+				}
+				m.logs.utc8 = e.Event.Value == "UTC+8"
+			case "log-container":
+				if m.logsVisible && e.Event.Value != m.selected.ID {
+					for _, c := range m.containers {
+						if c.ID == e.Event.Value {
+							return m.selectLogs(c)
+						}
 					}
 				}
+				return nil
+			default:
+				return nil
 			}
+			m.logs.update(m.logs.text)
+			return m.showLogs()
 		case "click":
 			switch e.Event.Ref {
 			case "clear-logs":
 				m.stopLogs()
-				m.logs, m.logError = "", ""
+				m.logs.update("")
+				m.logError = ""
 			case "refresh-logs":
 				m.loadLogs(true)
 			case "pause":
@@ -334,7 +355,9 @@ func (m *manager) event(e peb.UIEvent) error {
 					m.loadLogs(true)
 				}
 			default:
-				return nil
+				if !m.logs.click(e.Event.Ref) {
+					return nil
+				}
 			}
 			return m.showLogs()
 		}
@@ -342,7 +365,67 @@ func (m *manager) event(e peb.UIEvent) error {
 	return nil
 }
 
+func (m *manager) groupEvent(action, group string) error {
+	for prefix, g := range containerGroups(m.containers) {
+		if prefix == "" || prefix != group {
+			continue
+		}
+		switch action {
+		case "toggle":
+			m.menu, m.confirm, m.portsID = "", nil, ""
+			if m.expanded[prefix] {
+				delete(m.expanded, prefix)
+			} else {
+				if m.expanded == nil {
+					m.expanded = make(map[string]bool)
+				}
+				m.expanded[prefix] = true
+			}
+		case "cancel":
+			m.menu, m.confirm = "", nil
+		case "menu":
+			m.confirm = nil
+			if m.menu == prefix {
+				m.menu = ""
+			} else {
+				m.menu = prefix
+			}
+		default:
+			if m.busyAction != "" || m.menu != prefix {
+				return nil
+			}
+			if len(m.confirm) > 0 {
+				if action != "confirm" {
+					return nil
+				}
+				// A refresh may have replaced containers under the same prefix.
+				if args := g.arguments(m.confirm[0]); slices.Equal(args, m.confirm) {
+					m.operate(args[0], "docker", args...)
+				} else {
+					m.confirm = nil
+					m.operationError = "分组状态已变化，请重新选择操作。"
+				}
+			} else if _, valid := actionLabels[action]; valid {
+				args := g.arguments(action)
+				if len(args) == 2 {
+					return nil
+				}
+				if action == "start" {
+					m.operate(action, "docker", args...)
+				} else {
+					m.confirm = args
+				}
+			} else {
+				return nil
+			}
+		}
+		return m.showList()
+	}
+	return nil
+}
+
 func (m *manager) operate(action, name string, args ...string) {
+	m.menu, m.confirm = "", nil
 	m.busyAction, m.operationError = action, ""
 	go func() {
 		_, err := m.run(m.ctx, name, args...)
@@ -352,7 +435,7 @@ func (m *manager) operate(action, name string, args ...string) {
 		m.operationError = errorText(err)
 		// Discard a pre-operation snapshot before fetching the resulting state.
 		m.stopList()
-		m.loadList()
+		m.loadList(action == startDocker && m.listOpen)
 		if m.listOpen {
 			m.publish(m.showList())
 		} else if err != nil {
@@ -375,6 +458,6 @@ func errorText(err error) string {
 
 func (m *manager) publish(err error) {
 	if err != nil && m.ctx.Err() == nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "[ERROR]", err)
 	}
 }
